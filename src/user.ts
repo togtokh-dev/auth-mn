@@ -1,3 +1,4 @@
+import { config } from "./index";
 import { request } from "./request";
 import {
   PageResult,
@@ -6,7 +7,8 @@ import {
   UserListFilter,
   UserLite,
   UserT,
-  VerifiedUser
+  VerifiedUser,
+  VerifyOptions
 } from "./types";
 
 /**
@@ -21,17 +23,22 @@ import {
  * Default-оор Auth.mn token-ийн payload-аас шууд буцаана (DB-гүй, хурдан) — мэдээлэл token-ийн
  * хугацаа дуустал хуучирч болно. Төлбөр, данс зэрэг чухал үйлдэлд { fresh: true } өгвөл DB-ээс
  * хамгийн сүүлийн мэдээллийг уншина.
+ *
+ * { name: "admin.seller.mn" } — service-ийн өөрийн нэр ("Нэвтэрсэн газрууд"-д харагдана).
+ * Өгөөгүй бол setAuth({ name }) / setServiceName(name)-ийн default-ийг ашиглана.
+ *
+ * Хэрэглэгчийн session хүчингүй болсон (logout / revoke / хугацаа дууссан) бол
+ * { success: false, status: 401 } буцна.
  */
-export const verify = (
-  token: string,
-  opts: { fresh?: boolean } = {}
-): Promise<Result<VerifiedUser>> =>
-  request<VerifiedUser>({
+export const verify = (token: string, opts: VerifyOptions = {}): Promise<Result<VerifiedUser>> => {
+  const name = opts.name ?? config.serviceName;
+  return request<VerifiedUser>({
     method: "POST",
     path: "/main/v1/auth/client/user/verify",
     name: "user verify",
-    data: { token, fresh: !!opts.fresh }
+    data: { token, fresh: !!opts.fresh, ...(name ? { name } : {}) }
   });
+};
 
 /**
  * Хэрэглэгч хайх — user_id, phone_number эсвэл email-ийн аль нэгээр (нэг хэрэглэгч).
@@ -112,6 +119,10 @@ export type MiddlewareOptions = {
   getToken?: (req: AnyReq) => string | undefined | null;
   /** Хэрэглэгчийн мэдээллийг хадгалах талбарын нэр (default "authMnUser") */
   property?: string;
+  /** Service-ийн нэр — verify-д дамжуулна (default: setAuth/setServiceName) */
+  name?: string;
+  /** true → verify-г DB-ээс шинэ мэдээллээр (default false) */
+  fresh?: boolean;
 };
 
 const defaultGetToken = (req: AnyReq): string | undefined => {
@@ -140,7 +151,7 @@ export const middleware =
       if (!required) return next();
       return res.status(401).json({ success: false, message: "Нэвтрээгүй байна.", code: "401", data: null });
     }
-    const v = await verify(token);
+    const v = await verify(token, { name: opts.name, fresh: opts.fresh });
     if (!v.success || !v.data?.user) {
       req[prop] = null;
       if (!required) return next();

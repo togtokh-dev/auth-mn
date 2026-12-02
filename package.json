@@ -1,14 +1,14 @@
 {
   "name": "auth-mn",
-  "version": "1.3.0",
-  "description": "Auth.mn API client for Node.js — client_id/secret token, user, notification, socket",
+  "version": "1.4.0",
+  "description": "Auth.mn API client for Node.js — client_id/secret token, user, SSO (PKCE), notification, socket",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
     "dist/"
   ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "ts-node test/sso.ts",
     "build-ts": "rm -rf ./dist && npx tsc",
     "build": "npx tsc",
     "debug": "npm run build && npm run watch-debug",

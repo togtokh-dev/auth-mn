@@ -12,7 +12,7 @@
  * Хамрах хүрээ: хэрэглэгч (verify / find / bankAccounts), мэдэгдэл (push / sms / mail),
  * socket (toast / status / orderStatus / emit), exp (хэрэглэгчид exp нэмэх —
  * тусдаа EXP түлхүүр, setExpKey), wallet (хэрэглэгчийн token-оор хэтэвч
- * үүсгэх / үлдэгдэл / лог). Merchant/admin зэрэг дотоод бүртгэлүүд энэ санд байхгүй.
+ * үүсгэх / үлдэгдэл / лог), sso (нэг удаагийн code + PKCE → хэрэглэгчийн token). Merchant/admin зэрэг дотоод бүртгэлүүд энэ санд байхгүй.
  */
 import auth from "./auth";
 import user from "./user";
@@ -20,6 +20,7 @@ import notification from "./notification";
 import socket from "./socket";
 import exp from "./exp";
 import wallet from "./wallet";
+import sso from "./sso";
 
 export type Env = "prod" | "staging";
 
@@ -29,6 +30,8 @@ export type Config = {
   env: Env;
   hosts: { MAIN: string; WALLET: string };
   auth: { client_id: string; client_secret: string };
+  /** Service-ийн нэр (ж: "seller.mn", "admin.seller.mn") — user.verify / sso.exchange-д default-оор дамжина */
+  serviceName: string;
   /** EXP түлхүүр (exp_…) — Admin panel → EXP түлхүүр. authMn.exp.* дуудлагад ашиглана */
   expKey: string;
   logger: boolean;
@@ -46,6 +49,7 @@ export const config: Config = {
   env: "prod",
   hosts: { ...HOSTS.prod },
   auth: { client_id: "", client_secret: "" },
+  serviceName: "",
   expKey: "",
   logger: false,
   timeout: 20000
@@ -67,12 +71,24 @@ export const setHost = (
   if (config.logger) console.log("[auth-mn] hosts:", config.hosts, "env:", config.env);
 };
 
-/** client_id + client_secret (Admin panel → Апп-ууд дээрээс авна) */
-export const setAuth = (auth: { client_id: string; client_secret: string }) => {
+/**
+ * client_id + client_secret (Admin panel → Апп-ууд дээрээс авна).
+ * name (optional) — service-ийн нэр, user.verify / sso.exchange-д default-оор дамжина.
+ */
+export const setAuth = (auth: { client_id: string; client_secret: string; name?: string }) => {
   config.auth.client_id = auth.client_id;
   config.auth.client_secret = auth.client_secret;
+  if (auth.name !== undefined) setServiceName(auth.name);
   // шинэ credential → хуучин token-ийг хаяна
   authState.clear();
+};
+
+/**
+ * Service-ийн нэр (ж: "seller.mn" эсвэл "admin.seller.mn") — хэрэглэгчийн "Нэвтэрсэн газрууд"-д
+ * харагдана. user.verify / sso.exchange-д дуудлага бүрт { name } өгвөл тэр нь давуу.
+ */
+export const setServiceName = (name: string | undefined | null) => {
+  config.serviceName = (name || "").trim().slice(0, 100);
 };
 
 /** EXP түлхүүр (Admin panel → EXP түлхүүр дээрээс авна). authMn.exp.add-д ашиглана */
@@ -102,7 +118,7 @@ export const ObjectId = (): string => {
 
 import { authState } from "./auth";
 
-export { auth, user, notification, socket, exp, wallet, authState };
+export { auth, user, notification, socket, exp, wallet, sso, authState };
 export * from "./types";
 
 export default {
@@ -112,7 +128,9 @@ export default {
   socket,
   exp,
   wallet,
+  sso,
   setAuth,
+  setServiceName,
   setHost,
   setExpKey,
   setLogger,

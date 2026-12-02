@@ -317,3 +317,53 @@ export type UserBankAccount = {
   verified_at?: string | Date | null;
   createdAt?: string | Date;
 };
+
+/* -----------------------------
+ * SSO (нэг удаагийн code + PKCE)
+ * ----------------------------- */
+export type SsoPkce = {
+  /** 64 тэмдэгт base64url — session/cookie-доо хадгалж, exchange-д өгнө */
+  codeVerifier: string;
+  /** base64url(sha256(codeVerifier)) — authorizeUrl-д өгнө */
+  codeChallenge: string;
+  method: "S256";
+};
+
+export type SsoAuthorizeUrlOptions = {
+  /** default: setAuth-ийн client_id */
+  clientId?: string;
+  /** Admin panel дээр client-д бүртгэгдсэн redirect_uri (яг таарах ёстой) */
+  redirectUri: string;
+  /** pkce().codeChallenge (S256) */
+  codeChallenge?: string;
+  /** CSRF хамгаалалт — callback дээр буцаж ирнэ */
+  state?: string;
+  /** Auth.mn frontend хаяг — default https://auth.mn (setHost("staging") бол https://staging.auth.mn) */
+  base?: string;
+};
+
+export type SsoExchangeOptions = {
+  /** Callback-д ирсэн нэг удаагийн code (60 сек) */
+  code: string;
+  /** PKCE ашигласан бол заавал */
+  codeVerifier?: string;
+  /** Service-ийн нэр ("Нэвтэрсэн газрууд"-д харагдана). default: setAuth/setServiceName */
+  name?: string;
+};
+
+/** POST /auth/client/sso/token хариу */
+export type SsoExchangeData = {
+  /** Хэрэглэгчийн Auth.mn token (user.verify-д өгч болно) */
+  token: string;
+  user: UserT;
+  state: string | null;
+  /** Code хэрхэн олгогдсон: "redirect" (auth.mn/sso) эсвэл "qr" */
+  via: "qr" | "redirect" | string;
+};
+
+export type VerifyOptions = {
+  /** true → DB-ээс хамгийн сүүлийн мэдээлэл (default: token-ийн payload) */
+  fresh?: boolean;
+  /** Service-ийн өөрийн нэр (ж: "seller.mn", "admin.seller.mn") — "Нэвтэрсэн газрууд"-д харагдана. default: setAuth/setServiceName */
+  name?: string;
+};

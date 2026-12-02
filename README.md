@@ -10,6 +10,7 @@
 | Та юу хийх вэ | Сангийн функц | Шаардлагатай эрх |
 |---|---|---|
 | Frontend-ээс ирсэн хэрэглэгчийн token шалгаж мэдээллийг авах | `user.verify(token)` / `user.middleware()` | `user.verify` |
+| SSO: auth.mn/sso → callback-ийн нэг удаагийн code-ийг token болгох (PKCE) | `sso.pkce()` / `sso.authorizeUrl()` / `sso.exchange()` | `user.verify` |
 | user_id / утас / имэйлээр нэг хэрэглэгч авах | `user.find({...})` | `user.read` |
 | Олон хэрэглэгч (өөрийн апп-ийн хэрэглэгчид, ID жагсаалт, хайлт) | `user.list({...})` / `user.listAll({...})` | `user.read` |
 | Push мэдэгдэл, SMS, имэйл илгээх | `notification.push / sms / mail` | `notification.*` |
@@ -43,8 +44,10 @@ import authMn, { setAuth, setHost } from "auth-mn";
 setHost("prod"); // "staging" эсвэл setHost({ MAIN: "https://api.auth.mn" })
 setAuth({
   client_id: process.env.AUTH_MN_CLIENT_ID!,
-  client_secret: process.env.AUTH_MN_CLIENT_SECRET!
+  client_secret: process.env.AUTH_MN_CLIENT_SECRET!,
+  name: "seller.mn" // optional — service-ийн нэр (доорх `name`-ийг үз)
 });
+// эсвэл тусад нь: setServiceName("admin.seller.mn");
 ```
 
 Үүний дараа юу ч хийх шаардлагагүй: сан `client_id + secret`-ээр access token (1 цаг) болон
@@ -95,6 +98,17 @@ app.post("/api/auth/callback", async (req, res) => {
 мэдээлэл token-ийн хугацаа дуустал хуучирч болно). Төлбөр, данс зэрэг чухал үйлдэлд
 `authMn.user.verify(token, { fresh: true })` — DB-ээс хамгийн сүүлийн мэдээлэл.
 
+**`name`** — нэг client-ийг хэд хэдэн хэсэг хуваалцдаг бол (ж: `seller.mn` ба `admin.seller.mn`)
+хэрэглэгчийн "Нэвтэрсэн газрууд" жагсаалтад аль хэсэгт нэвтэрснийг ялгаж харуулна (≤100 тэмдэгт):
+
+```ts
+await authMn.user.verify(token, { name: "admin.seller.mn" }); // дуудлага бүрт (давуу)
+setServiceName("seller.mn");                                  // эсвэл global default (setAuth({ ..., name }))
+```
+
+Хэрэглэгч гарсан, session-ээ хүчингүй болгосон эсвэл хугацаа дууссан бол `verify`
+`{ success: false, status: 401 }` буцна — өөрийн session-оо мөн цэвэрлэнэ үү.
+
 ### 3.2 Route хамгаалах middleware
 
 Хэрэглэгчийн token-ийг хүсэлт бүрт шалгах бол:
@@ -108,6 +122,8 @@ app.get("/api/me", authMn.user.middleware(), (req, res) => {
 app.get("/api/feed", authMn.user.middleware({ required: false }), (req, res) => {
   // нэвтрээгүй бол req.authMnUser === null, алдаа өгөхгүй
 });
+
+app.use("/admin/api", authMn.user.middleware({ name: "admin.seller.mn" })); // verify-д name дамжуулна
 ```
 
 > Хүсэлт бүрт Auth.mn руу нэг дуудлага хийдэг тул ачаалал ихтэй бол 3.1-ийн адил нэвтрэх үед нэг удаа
@@ -133,6 +149,45 @@ await authMn.user.list({ q: "9911", last_login_after: "2026-01-01" });
 ```
 
 Шүүлтүүр: `user_ids | app_name | phone_number | email | name | q | gender | last_login_after | page | limit (≤500) | fields ("full" | "lite")`.
+
+### 3.5 SSO (one-time code)
+
+Хэрэглэгчийг `auth.mn/sso` руу илгээж, буцаж ирсэн **нэг удаагийн `code`**-ийг (60 сек) backend
+дээрээ хэрэглэгчийн token болгож солино. `redirect_uri` нь admin panel дээр client-д бүртгэгдсэнтэй
+**яг таарах** ёстой. PKCE (S256) ашиглахыг зөвлөнө.
+
+```ts
+import authMn from "auth-mn";
+
+// 1) Нэвтрэх товч → redirect
+app.get("/login", (req, res) => {
+  const { codeVerifier, codeChallenge } = authMn.sso.pkce(); // { codeVerifier, codeChallenge, method: "S256" }
+  const state = crypto.randomUUID();
+  req.session.sso = { codeVerifier, state };
+  res.redirect(
+    authMn.sso.authorizeUrl({
+      clientId: process.env.AUTH_MN_CLIENT_ID!, // default: setAuth-ийн client_id
+      redirectUri: "https://seller.mn/auth/callback",
+      codeChallenge,
+      state
+    })
+  ); // → https://auth.mn/sso?client_id=…&redirect_uri=…&code_challenge=…&code_challenge_method=S256&state=…
+     //   (setHost("staging") бол https://staging.auth.mn, эсвэл { base: "https://..." })
+});
+
+// 2) Callback
+app.get("/auth/callback", async (req, res) => {
+  const { codeVerifier, state } = req.session.sso || {};
+  if (!state || req.query.state !== state) return res.status(400).send("state таарахгүй");
+  const r = await authMn.sso.exchange({ code: String(req.query.code), codeVerifier, name: "seller.mn" });
+  if (!r.success) return res.status(401).json({ message: r.message });
+  // r.data → { token, user: UserT, state, via: "redirect" | "qr" }
+  // өөрийн session / JWT үүсгэнэ; дараа нь user.verify(r.data.token)-оор шалгаж болно
+});
+```
+
+Шууд HTTP: `POST /main/v1/auth/client/sso/token` (client Bearer, `user.verify` эрх),
+body `{ code, code_verifier?, name? }`.
 
 ### UserT
 
@@ -227,7 +282,7 @@ await authMn.auth.revoke();                  // refresh token-оо хүчинг�
 
 | status | Шалтгаан |
 |---|---|
-| 401 | client_id/secret буруу, client идэвхгүй, эсвэл хэрэглэгчийн token хүчингүй |
+| 401 | client_id/secret буруу, client идэвхгүй, хэрэглэгчийн token / session хүчингүй (гарсан, revoke, хугацаа дууссан), эсвэл SSO code буруу / ашиглагдсан |
 | 403 | Энэ API-д шаардлагатай эрх client-д олгогдоогүй — admin panel дээр нэмнэ |
 | 0 | Сүлжээний алдаа (`message`-д шалтгаан) |
 
